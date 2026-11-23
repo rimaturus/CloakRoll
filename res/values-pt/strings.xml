@@ -162,6 +162,8 @@
     <string name="new_folder_dots">Nova pasta...</string>
     <string name="delete_files_msg">Os arquivos criptografados vão para a sua %1$s e somem deste app.</string>
     <string name="delete_failed">Falha ao excluir: %1$s</string>
+    <string name="deleting">Excluindo %1$d de %2$d…</string>
+    <string name="delete_phone_too">Excluir também deste celular (%1$d, %2$s)</string>
     <string name="locked_toast">O cofre está bloqueado.</string>
     <string name="upload_start_failed">Não foi possível iniciar o envio: %1$s</string>
     <string name="job_start_failed">Não foi possível iniciar a tarefa em segundo plano: %1$s</string>
@@ -489,7 +491,7 @@
     <string name="tour6_d">Num celular novo, entre no mesmo armazenamento, digite a mesma senha e a sincronização traz tudo de volta em segundos. Sem a senha ninguém recupera as fotos, nem nós: guarde-a bem.</string>
     <string name="whats_new_t">Novidades do Cloakroll %1$s</string>
     <string name="whats_new_off">Não mostrar depois das atualizações</string>
-    <string name="whats_new">• Pesquisa inteligente (Definições, desativada até a ativar): encontre fotos pelo que mostram, em inglês (\"dog\", \"beach at sunset\"), e toque em Pesquisar no teclado. Tudo é analisado só neste telemóvel.\n• Menu &gt; Encontrar lixo: capturas, memes e imagens de saudações, selecionados para verificar e apagar.</string>
+    <string name="whats_new">• A exclusão mostra uma barra de progresso.\n• Ao excluir, o Cloakroll oferece excluir também as cópias que ainda estão no celular, para que o backup automático não as envie de novo.\n• Amazon Photos: se a Amazon estiver sobrecarregada (HTTP 503/429), o app espera e tenta de novo em vez de parar.</string>
     <string name="auto_net_t">Com qual conexão?</string>
     <string name="auto_net_d">Fotos e vídeos podem ser grandes: nos dados móveis, contam no seu plano.</string>
     <string name="auto_net_wifi">Só Wi-Fi</string>
