@@ -144,7 +144,11 @@ public final class Backup extends JobService {
 
     // ---------------------------------------------------------------- the scheduled job
 
+    /** The WhatsApp backup (WhatsApp.start) runs in this service too: its runner, so Stop and onStopJob reach it. */
+    void started(Jobs j) { jobs = j; running = j == null ? null : this; }
+
     @Override public boolean onStartJob(final JobParameters params) {
+        if (params.getJobId() == WhatsApp.JOB) return WhatsApp.start(this, params);
         final Store st = Store.get(this);
         if (!on(st) || !allowed(this)) { getSystemService(JobScheduler.class).cancel(JOB); return false; }
         if (st.busyJobs > 0 || st.backupRunning) return false; // the app is busy with it already: next time
