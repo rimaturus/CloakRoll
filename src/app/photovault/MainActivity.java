@@ -57,9 +57,11 @@ import org.json.JSONObject;
 public class MainActivity extends Activity {
     static final String VERIFY = Store.VERIFY, BIO_ALIAS = "photovault_fingerprint", REDIRECT_SCHEME = "io.github.rimaturus.photovault";
     static final int BIO_NEGATIVE_BUTTON = 13; // BiometricPrompt.BIOMETRIC_ERROR_NEGATIVE_BUTTON, which the SDK jar hides
-    static final int REQ_PICK = 1, REQ_NOTIF = 2, REQ_MEDIA = 3, REQ_FREE = 4, REQ_DEL_PHONE = 5, REQ_TREE = 10, RUN = 1, OK = 2, WARN = 3, BAD = 4, INFO_TEXT = 0xB3FFFFFF, INFO_ERROR = 0xFFFF9A93;
+    static final int REQ_PICK = 1, REQ_NOTIF = 2, REQ_MEDIA = 3, REQ_FREE = 4, REQ_DEL_PHONE = 5, REQ_WA = 6, REQ_WA_RESTORE = 7, REQ_TREE = 10, RUN = 1, OK = 2, WARN = 3, BAD = 4, INFO_TEXT = 0xB3FFFFFF, INFO_ERROR = 0xFFFF9A93;
     static final int MATCH = ViewGroup.LayoutParams.MATCH_PARENT, WRAP = ViewGroup.LayoutParams.WRAP_CONTENT;
-    static final List<String> VAULT_SCREENS = Arrays.asList("gallery", "viewer", "settings", "about", "changepw", "stats", "tour", "activity");
+    static final List<String> VAULT_SCREENS = Arrays.asList("gallery", "viewer", "settings", "about", "changepw", "stats", "tour", "activity", "whatsapp");
+    /** Screens opened from Settings: coming back from them, Settings is shown where it was scrolled to. */
+    static final List<String> FROM_SETTINGS = Arrays.asList("settings", "about", "changepw", "stats", "log", "privacy", "whatsapp");
     static final int TOUR_PAGES = 6;
     /** App languages ("" = the phone's). Also in res/xml/locales_config.xml. */
     static final String[] LANGS = {"", "en", "it", "es", "de", "fr", "pt"};
@@ -115,6 +117,8 @@ public class MainActivity extends Activity {
     GestureDetector swipe;
     Zoom zoom; // the viewer's photo: while zoomed in, swipes pan it instead of changing the item
     File playing;
+    ScrollView settingsScroll; // Settings as last shown, and how far it was scrolled
+    int settingsY;
 
     // ================================================================ lifecycle
 
@@ -155,6 +159,7 @@ public class MainActivity extends Activity {
         else if ("stats".equals(again)) showStats();
         else if ("tour".equals(again)) showTour();
         else if ("activity".equals(again)) showActivity();
+        else if ("whatsapp".equals(again)) showWhatsApp();
         else showGallery();
     }
 
@@ -172,6 +177,7 @@ public class MainActivity extends Activity {
         refresh();
         if ("unlock".equals(screen) && bioEnabled()) { ui.removeCallbacks(autoBio); ui.postDelayed(autoBio, 400); }
         autoBackup();
+        WhatsApp.ensureScheduled(this, st);
     }
 
     /** Automatic backup while the app is open and unlocked: new photos and videos go to the upload service now. */
@@ -287,7 +293,7 @@ public class MainActivity extends Activity {
                 else finish();
                 break;
             case "settings": case "activity": showGallery(); break;
-            case "about": case "changepw": case "stats": showSettings(); break;
+            case "about": case "changepw": case "stats": case "whatsapp": showSettings(); break;
             case "tour": if (tourPage > 0) { tourPage--; showTour(); } else endTour(); break;
             case "privacy": if (st.key != null) showSettings(); else if (prefs.contains("verifier")) start(); else showWelcome(); break;
             case "log":
@@ -320,6 +326,7 @@ public class MainActivity extends Activity {
         }
         viewToken++; // abandons a viewer download that is still running
         deletePlaying();
+        if ("settings".equals(screen) && settingsScroll != null) settingsY = FROM_SETTINGS.contains(name) ? settingsScroll.getScrollY() : 0;
         screen = name;
         banner = null;
         boolean dark = "viewer".equals(name);
@@ -1353,8 +1360,7 @@ public class MainActivity extends Activity {
             final Store.Index ix = l;
             post(new Runnable() { public void run() {
                 st.key = k;
-                st.items = ix.items;
-                st.folders = ix.folders;
+                st.show(ix);
                 showGallery();
                 whatsNew();
                 if (st.reencrypting()) startJob(SyncService.REENCRYPT); // a password change still being applied
@@ -1372,7 +1378,7 @@ public class MainActivity extends Activity {
         if (prefs.getBoolean("undated_filed", false)) return false;
         String f = ix.canonical(s(R.string.folder_no_date));
         int n = 0;
-        for (Store.Item it : ix.items) if (it.folder.isEmpty() && Names.date(it.name) == 0) { it.folder = f; n++; }
+        for (Store.Item it : ix.items) if (it.folder.isEmpty() && !it.wa() && Names.date(it.name) == 0) { it.folder = f; n++; }
         if (n > 0 && !ix.folders.contains(f)) ix.folders.add(f);
         if (n > 0) Journal.add(n + " items without a date in their name moved to their own folder");
         return n > 0;
@@ -1926,7 +1932,7 @@ public class MainActivity extends Activity {
                 .setPositiveButton(R.string.ok, new DialogInterface.OnClickListener() { public void onClick(DialogInterface d, int w) {
                     editFolders(new Store.Edit() { public void apply(Store.Index ix) {
                         for (Store.Item it : ix.items) {
-                            int t = (only == null ? it.folder.isEmpty() : ids.contains(it.id)) ? Names.type(it.name, it.mime) : -1;
+                            int t = (only == null ? it.folder.isEmpty() && !it.wa() : ids.contains(it.id)) ? Names.type(it.name, it.mime) : -1;
                             if (t < 0) continue;
                             it.folder = ix.canonical(names[t]);
                             if (!ix.folders.contains(it.folder)) ix.folders.add(it.folder);
@@ -2156,6 +2162,7 @@ public class MainActivity extends Activity {
 
     @Override protected void onActivityResult(int req, int res, Intent data) {
         picking = false;
+        if (req == REQ_WA || req == REQ_WA_RESTORE) { waPicked(req == REQ_WA_RESTORE, res == RESULT_OK && data != null ? data.getData() : null); return; }
         if (req == REQ_FREE) { if (res == RESULT_OK) { toast(s(R.string.free_done)); if (st.key != null) showSettings(); } return; }
         if (req == REQ_DEL_PHONE) { // Android's dialog cancelled: nothing is deleted, from the vault either
             List<String> ids = afterPhoneDelete;
@@ -2564,6 +2571,7 @@ public class MainActivity extends Activity {
         u.row(sto, Ui.IMAGE, s(R.string.auto_t), s(!auto ? R.string.auto_off_d : Backup.anyNetwork(st) ? R.string.auto_on_any_d : R.string.auto_on_d), u.toggle(auto), new View.OnClickListener() { public void onClick(View v) {
             if (auto) { Backup.turnOff(MainActivity.this, st); showSettings(); } else enableBackup();
         }});
+        u.row(sto, Ui.SAVE, s(R.string.wa_t), waSummary(), null, new View.OnClickListener() { public void onClick(View v) { showWhatsApp(); } });
         if (Backup.allowed(this)) {
             long[] bytes = {0};
             final List<Uri> held = Backup.backedUp(this, st.items, bytes);
@@ -2626,7 +2634,143 @@ public class MainActivity extends Activity {
         TextView foot = u.note(l, s(R.string.footer, version()));
         foot.setGravity(Gravity.CENTER);
         foot.setPadding(u.dp(16), u.dp(20), u.dp(16), 0);
-        setScreen("settings", s(R.string.settings), null, Ui.BACK, u.scroll(l));
+        final ScrollView sc = u.scroll(l);
+        setScreen("settings", s(R.string.settings), null, Ui.BACK, sc);
+        settingsScroll = sc;
+        final int y = settingsY;
+        sc.post(new Runnable() { public void run() { sc.scrollTo(0, y); } }); // back from a setting: where it was, not at the top
+    }
+
+    // ================================================================ WhatsApp backup
+
+    /** "Last backup: 20 Dec 2026, 03:04 · 8.95 GB", or what to do. */
+    String waSummary() {
+        if (!WhatsApp.linked(st)) return s(R.string.wa_off_d);
+        long bytes = 0;
+        for (Store.Item it : st.waItems) bytes += it.size;
+        long last = WhatsApp.last(st);
+        return last == 0 ? s(R.string.wa_never) : s(R.string.wa_last_d, android.text.format.DateUtils.formatDateTime(this, last,
+                android.text.format.DateUtils.FORMAT_SHOW_DATE | android.text.format.DateUtils.FORMAT_SHOW_TIME), human(bytes), st.waItems.size());
+    }
+
+    String freqName(int days) {
+        int[] names = {R.string.wa_daily, R.string.wa_weekly, R.string.wa_monthly, R.string.wa_manual};
+        for (int i = 0; i < WhatsApp.FREQS.length; i++) if (WhatsApp.FREQS[i] == days) return s(names[i]);
+        return s(R.string.wa_daily);
+    }
+
+    /** Like WhatsApp's own backup screen: last backup, Back up, how often, mobile data, videos; and the way back in. */
+    void showWhatsApp() {
+        LinearLayout l = u.page();
+        LinearLayout k = u.card(l);
+        if (!WhatsApp.linked(st)) {
+            u.heading(k, s(R.string.wa_t));
+            u.body(k, s(R.string.wa_intro));
+            u.button(l, s(R.string.wa_link), Ui.PRIMARY, new View.OnClickListener() { public void onClick(View v) { askWaLink(); } });
+            if (!st.waItems.isEmpty()) u.button(l, s(R.string.wa_restore_t), Ui.TONAL, new View.OnClickListener() { public void onClick(View v) { askWaRestore(); } });
+        } else {
+            u.heading(k, s(R.string.wa_last_t));
+            u.body(k, waSummary());
+            u.note(k, s(R.string.wa_where, cloudName()));
+            u.button(l, s(R.string.wa_now), Ui.PRIMARY, new View.OnClickListener() { public void onClick(View v) {
+                startJob(SyncService.WA_BACKUP);
+                showGallery();
+            }});
+            LinearLayout o = u.card(l);
+            o.setPadding(u.dp(6), u.dp(4), u.dp(6), u.dp(4));
+            u.row(o, Ui.SYNC, s(R.string.wa_freq_t), freqName(WhatsApp.freq(st)), null, new View.OnClickListener() { public void onClick(View v) { askWaFreq(); } });
+            final boolean mobile = WhatsApp.mobile(st), videos = WhatsApp.videos(st);
+            u.row(o, Ui.CLOUD, s(R.string.wa_mobile_t), null, u.toggle(mobile), new View.OnClickListener() { public void onClick(View v) {
+                WhatsApp.setMobile(MainActivity.this, st, !mobile);
+                showWhatsApp();
+            }});
+            long vbytes = 0;
+            for (Store.Item it : st.waItems) if (WhatsApp.isVideo(it.name)) vbytes += it.size;
+            u.row(o, Ui.IMAGE, s(R.string.wa_videos_t), videos ? s(R.string.wa_videos_on, human(vbytes)) : s(R.string.wa_videos_off), u.toggle(videos),
+                    new View.OnClickListener() { public void onClick(View v) {
+                        WhatsApp.setVideos(st, !videos);
+                        showWhatsApp();
+                    }});
+            LinearLayout r = u.card(l);
+            r.setPadding(u.dp(6), u.dp(4), u.dp(6), u.dp(4));
+            u.row(r, Ui.SAVE, s(R.string.wa_restore_t), s(R.string.wa_restore_d), null, new View.OnClickListener() { public void onClick(View v) { askWaRestore(); } });
+            u.row(r, Ui.FOLDER, s(R.string.wa_unlink_t), s(R.string.wa_unlink_d), null, new View.OnClickListener() { public void onClick(View v) {
+                WhatsApp.unlink(MainActivity.this, st);
+                showWhatsApp();
+            }});
+        }
+        setScreen("whatsapp", s(R.string.wa_t), null, Ui.BACK, u.scroll(l));
+    }
+
+    void askWaFreq() {
+        String[] names = new String[WhatsApp.FREQS.length];
+        int cur = 0;
+        for (int i = 0; i < names.length; i++) { names[i] = freqName(WhatsApp.FREQS[i]); if (WhatsApp.FREQS[i] == WhatsApp.freq(st)) cur = i; }
+        new AlertDialog.Builder(this).setTitle(R.string.wa_freq_t).setSingleChoiceItems(names, cur, new DialogInterface.OnClickListener() { public void onClick(DialogInterface d, int w) {
+            d.dismiss();
+            if (st.key == null) return;
+            try { WhatsApp.setFreq(MainActivity.this, st, WhatsApp.FREQS[w]); } catch (Exception e) { toast(explain(e)); }
+            showWhatsApp();
+        }}).setNegativeButton(R.string.cancel, null).show();
+    }
+
+    /** Says what Cloakroll will read, then opens Android's folder picker right at WhatsApp's folder. */
+    void askWaLink() {
+        // a backup already in the vault (new phone, WhatsApp reinstalled): the first backup of this phone would replace it
+        boolean held = !st.waItems.isEmpty();
+        AlertDialog.Builder b = new AlertDialog.Builder(this).setTitle(R.string.wa_consent_t)
+                .setMessage(s(R.string.wa_consent_d) + (held ? "\n\n" + s(R.string.wa_replace_d) : ""))
+                .setPositiveButton(R.string.continue_, new DialogInterface.OnClickListener() { public void onClick(DialogInterface d, int w) { pickWa(false); } })
+                .setNegativeButton(R.string.cancel, null);
+        if (held) b.setNeutralButton(R.string.wa_restore_btn, new DialogInterface.OnClickListener() { public void onClick(DialogInterface d, int w) { askWaRestore(); } });
+        b.show();
+    }
+
+    void pickWa(boolean restore) {
+        try {
+            startActivityForResult(WhatsApp.picker(restore), restore ? REQ_WA_RESTORE : REQ_WA);
+            picking = true;
+        } catch (Exception e) { toast(s(R.string.no_folder_picker)); }
+    }
+
+    /** The folder came back from the picker: kept if it is WhatsApp's, then the first backup (or the restore) starts. */
+    void waPicked(final boolean restore, final Uri tree) {
+        if (tree == null) return;
+        if (st.key == null) { toast(s(R.string.locked_toast)); return; }
+        final byte[] k = st.key.clone();
+        io.execute(new Runnable() { public void run() {
+            boolean ok;
+            try { ok = WhatsApp.link(MainActivity.this, st, tree, restore, k); }
+            catch (Exception e) { Journal.add("whatsapp: folder not usable: " + e); ok = false; }
+            finally { Arrays.fill(k, (byte) 0); }
+            final boolean linked = ok;
+            post(new Runnable() { public void run() {
+                if (!linked) { toast(s(restore ? R.string.wa_bad_folder_restore : R.string.wa_bad_folder)); return; }
+                if (st.key == null) return;
+                startJob(restore ? SyncService.WA_RESTORE : SyncService.WA_BACKUP);
+                showGallery(); // the banner shows how it goes
+            }});
+        }});
+    }
+
+    /** The steps, then the restore: into the connected folder, or one picked now (new phone, WhatsApp reinstalled). */
+    void askWaRestore() {
+        if (st.waItems.isEmpty()) { toast(s(R.string.wa_empty)); return; }
+        long bytes = 0;
+        for (Store.Item it : st.waItems) bytes += it.size;
+        new AlertDialog.Builder(this).setTitle(R.string.wa_restore_t).setMessage(s(R.string.wa_restore_steps, human(bytes)))
+                .setPositiveButton(R.string.wa_restore_btn, new DialogInterface.OnClickListener() { public void onClick(DialogInterface d, int w) {
+                    io.execute(new Runnable() { public void run() {
+                        final boolean there = WhatsApp.reachable(MainActivity.this, st);
+                        post(new Runnable() { public void run() {
+                            if (st.key == null) return;
+                            if (!there) { toast(s(R.string.wa_pick_hint)); pickWa(true); return; }
+                            startJob(SyncService.WA_RESTORE);
+                            showGallery();
+                        }});
+                    }});
+                }})
+                .setNegativeButton(R.string.cancel, null).show();
     }
 
     /**
@@ -2817,6 +2961,7 @@ public class MainActivity extends Activity {
                     st.changePassword(old, k, salt, Base64.encodeToString(Vault.seal(k, VERIFY.getBytes("UTF-8")), Base64.NO_WRAP));
                     st.backupFolders(k); // the folders file in the cloud is the first thing another phone opens: new key right away
                     Backup.rekey(st, k);
+                    WhatsApp.rekey(st, k);
                     Journal.add("password changed; re-encrypting the files in the cloud");
                     post(new Runnable() { public void run() { // Store has already switched the open vault to the new key
                         disableBio();

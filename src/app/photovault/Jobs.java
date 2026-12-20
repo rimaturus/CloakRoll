@@ -125,7 +125,7 @@ final class Jobs {
         byte[] second = len < first.length ? null : new byte[Store.CHUNK];
         int len2 = second == null ? 0 : readUpTo(in, second);
         if (len2 > 0) { // parts
-            byte[] thumb = Store.makeThumb(ctx, u, f, it.video());
+            byte[] thumb = it.wa() ? null : Store.makeThumb(ctx, u, f, it.video());
             uploadParts(k, salt, it, first, second, len2, in, thumb, pre, job);
             return thumb;
         }
@@ -133,7 +133,7 @@ final class Jobs {
         byte[] plain = Vault.plainBuffer(meta, len);
         System.arraycopy(first, 0, plain, plain.length - len, len);
         first = null;
-        byte[] thumb = Store.makeThumb(plain, plain.length - len, len, it.video());
+        byte[] thumb = it.wa() ? null : Store.makeThumb(plain, plain.length - len, len, it.video());
         it.id = put(k, salt, plain, Store.hex(Vault.random(8)) + ".png", ctx.getString(R.string.up_single, pre));
         it.size = len;
         return thumb;

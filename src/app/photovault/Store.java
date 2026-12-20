@@ -49,6 +49,8 @@ final class Store {
         /** When it was taken: the date in its name if there is one (`taken` is often just when it was added), else `taken`. */
         long when() { if (when == 0) { when = Names.date(name); if (when == 0) when = taken; } return when; }
         boolean video() { return mime != null && mime.startsWith("video/"); }
+        /** A file of the WhatsApp backup (WhatsApp): never shown in the gallery. */
+        boolean wa() { return name != null && name.startsWith(WhatsApp.PREFIX); }
         /** Every cloud file this item is made of. */
         List<String> nodes() { return parts.isEmpty() ? Collections.singletonList(id) : parts; }
     }
@@ -83,7 +85,8 @@ final class Store {
     byte[] key;                           // vault key: in memory only while unlocked
     int busyJobs;                         // background jobs queued or running (main thread)
     final Map<String, String> renamed = new java.util.concurrent.ConcurrentHashMap<>(); // old -> new item id (password change)
-    List<Item> items = new ArrayList<>(); // decrypted index: in memory only while unlocked
+    List<Item> items = new ArrayList<>(); // decrypted index: in memory only while unlocked (without the WhatsApp backup)
+    List<Item> waItems = new ArrayList<>(); // the WhatsApp backup's files, kept apart so the screens never show them
     List<String> folders = new ArrayList<>();
     String status;                        // last background-job line shown in the gallery
     int statusPct = -1;                   // its progress, -1 if unknown
@@ -162,6 +165,15 @@ final class Store {
 
     void changed() { if (onChange != null) onChange.run(); }
 
+    /** The lists the screens show, from the index. Main thread. */
+    void show(Index ix) {
+        List<Item> media = new ArrayList<>(), wa = new ArrayList<>();
+        for (Item it : ix.items) (it.wa() ? wa : media).add(it);
+        items = media;
+        waItems = wa;
+        folders = ix.folders;
+    }
+
     void post(Runnable r) { ui.post(r); }
 
     /** Any thread. `bad`: the job failed or stopped early (shown with a warning sign). */
@@ -188,6 +200,7 @@ final class Store {
         if (key != null) Arrays.fill(key, (byte) 0);
         key = null;
         items = new ArrayList<>();
+        waItems = new ArrayList<>();
         folders = new ArrayList<>();
         thumbs.evictAll();
         deletePlayback();
@@ -276,7 +289,7 @@ final class Store {
             try { ix = readIndex(k); e.apply(ix); writeIndex(k, ix); }
             catch (Exception x) { Arrays.fill(k, (byte) 0); throw x; }
             post(new Runnable() { public void run() { // posted in write order
-                if (Store.this.key != null && Arrays.equals(Store.this.key, k)) { items = ix.items; folders = ix.folders; changed(); }
+                if (Store.this.key != null && Arrays.equals(Store.this.key, k)) { show(ix); changed(); }
                 Arrays.fill(k, (byte) 0);
             }});
         }
@@ -580,7 +593,7 @@ final class Store {
         String[] have = new File(app.getFilesDir(), "thumbs").list();
         Set<String> names = new HashSet<>(Arrays.asList(have == null ? new String[0] : have));
         List<Item> l = new ArrayList<>();
-        for (Item it : all) if (!names.contains(it.id)) l.add(it);
+        for (Item it : all) if (!names.contains(it.id) && !it.wa()) l.add(it);
         return l;
     }
 
